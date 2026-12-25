@@ -11,7 +11,13 @@ from rich.text import Text
 from typing_extensions import Literal
 
 from textual import events
+from textual._local_echo import (
+    LocalEchoHint,
+    measure_hint_spans,
+    priority_exclude_chars,
+)
 from textual.actions import SkipAction
+from textual.errors import NoWidget
 from textual.expand_tabs import expand_tabs_inline
 from textual.screen import Screen
 from textual.scroll_view import ScrollView
@@ -539,6 +545,75 @@ class Input(ScrollView):
         x, y, _width, _height = self.content_region
         scroll_x, _ = self.scroll_offset
         return Offset(x + self._cursor_offset - scroll_x, y)
+
+    def _get_local_echo_hint(self) -> LocalEchoHint | None:
+        if (
+            not self.has_focus
+            or self.disabled
+            or self.loading
+            or not self.display
+            or self.password
+            or not self.selection.is_empty
+            or self.restrict is not None
+            or self.type != "text"
+            or "\t" in self.value
+        ):
+            return None
+        value = self.value
+        if len(self._suggestion) > len(value):
+            return None
+        region_x, region_y, _region_width, region_height = self.content_region
+        max_content_width = self.scrollable_content_region.width
+        if region_height < 1 or max_content_width < 1:
+            return None
+        cursor_pos = self.cursor_position
+        before_str = value[:cursor_pos]
+        after_str = value[cursor_pos:]
+        cursor_cell = cell_len(before_str)
+        scroll_x, _ = self.scroll_offset
+        col_in_view = cursor_cell - scroll_x
+        if col_in_view < 0 or col_in_view >= max_content_width:
+            return None
+        caret = Offset(region_x + col_in_view, region_y)
+        outer = self.screen.outer_size
+        if (
+            caret.x < 0
+            or caret.y < 0
+            or caret.x >= outer.width
+            or caret.y >= outer.height
+        ):
+            return None
+        try:
+            hit, _ = self.screen.get_widget_at(caret.x, caret.y)
+        except NoWidget:
+            return None
+        if hit is not self:
+            return None
+        before, after, clipped_left, clipped_right = measure_hint_spans(
+            before_str, after_str, col_in_view, max_content_width
+        )
+        room = max_content_width - col_in_view
+        ops = "ibdme"
+        if self.max_length is not None and self.max_length > 0:
+            remaining = max(0, self.max_length - len(value))
+            if remaining == 0:
+                ops = ops.replace("i", "")
+            else:
+                room = min(room, after + remaining + 1)
+        if clipped_left or clipped_right:
+            # Erasing scrolls the text, or brings in text from outside the view.
+            ops = ops.replace("b", "").replace("d", "").replace("e", "")
+        exclude = priority_exclude_chars(self.screen._binding_chain)
+        return LocalEchoHint(
+            caret=caret,
+            before=before,
+            after=after,
+            room=room,
+            ops=ops,
+            exclude=exclude,
+            cursor="r",
+            style=self.rich_style,
+        )
 
     def _watch_value(self, value: str) -> None:
         """Update the virtual size and suggestion when the value changes."""

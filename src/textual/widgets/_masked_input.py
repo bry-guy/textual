@@ -511,6 +511,9 @@ class MaskedInput(Input, can_focus=True):
             raise ValueError("Value does not match template!")
         return value[: len(self._template.mask)]
 
+    def _get_local_echo_hint(self) -> None:
+        return None
+
     def _watch_template(self, template: str) -> None:
         """Revalidate when template changes."""
         self._template = _Template(self, template) if template else None

@@ -16,6 +16,7 @@ import rich.repr
 from textual import constants, events
 from textual._loop import loop_last
 from textual._parser import ParseError
+from textual._local_echo import LOCAL_ECHO_OFF, LOCAL_ECHO_QUERY
 from textual._xterm_parser import XTermParser
 from textual.driver import Driver
 from textual.drivers._writer_thread import WriterThread
@@ -297,6 +298,7 @@ class LinuxDriver(Driver):
         self._key_thread.start()
         self._request_terminal_sync_mode_support()
         self._query_in_band_window_resize()
+        self._request_local_echo_hints()
         self._enable_bracketed_paste()
         self._disable_line_wrap()
 
@@ -321,6 +323,12 @@ class LinuxDriver(Driver):
             return
         if os.environ.get("TERM_PROGRAM", "") != "Apple_Terminal":
             self.write("\033[?2026$p")
+            self.flush()
+
+    def _request_local_echo_hints(self) -> None:
+        """Ask if the terminal supports local echo hints."""
+        if self.input_tty:
+            self.write(LOCAL_ECHO_QUERY)
             self.flush()
 
     @classmethod
@@ -374,6 +382,9 @@ class LinuxDriver(Driver):
 
     def stop_application_mode(self) -> None:
         """Stop application mode, restore state."""
+        if self._app._local_echo_available:
+            self._app._local_echo_available = False
+            self.write(LOCAL_ECHO_OFF)
         self._disable_bracketed_paste()
         self._enable_line_wrap()
         self._disable_in_band_window_resize()

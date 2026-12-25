@@ -41,6 +41,9 @@ SPECIAL_SEQUENCES = {BRACKETED_PASTE_START, BRACKETED_PASTE_END, FOCUSIN, FOCUSO
 _re_extended_key: Final[re.Pattern[str]] = re.compile(
     r"\x1b\[((?:[\d:]*;?){2,3})([u~ABCDEFHPQRS])"
 )
+_re_local_echo_response: Final[re.Pattern[str]] = re.compile(
+    r"\x1b\]7600;([^\x07\x1b]*)(?:\x07|\x1b\\)"
+)
 _re_in_band_window_resize: Final[re.Pattern[str]] = re.compile(
     r"\x1b\[48;(\d+(?:\:.*?)?);(\d+(?:\:.*?)?);(\d+(?:\:.*?)?);(\d+(?:\:.*?)?)t"
 )
@@ -247,7 +250,7 @@ class XTermParser(Parser[Message]):
                     send_sequence()
                     return
 
-                if new_character == ESC:
+                if new_character == ESC and not sequence.startswith("\x1b]7600;"):
                     send_sequence(process_alt=False)
                     sequence = character
                     continue
@@ -284,6 +287,12 @@ class XTermParser(Parser[Message]):
                     break
 
                 if not bracketed_paste:
+                    # Does the terminal support local echo hints?
+                    if match := _re_local_echo_response.fullmatch(sequence):
+                        if "v=1" in match[1].split(":"):
+                            on_token(messages.TerminalSupportsLocalEchoHints())
+                        break
+
                     # Check cursor position report
                     cursor_position_match = _re_cursor_position.match(sequence)
                     if cursor_position_match is not None:

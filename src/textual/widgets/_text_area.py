@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
@@ -45,7 +46,13 @@ if TYPE_CHECKING:
 
 from textual import events, log
 from textual._cells import cell_len, cell_width_to_column_index
+from textual._local_echo import (
+    LocalEchoHint,
+    measure_hint_spans,
+    priority_exclude_chars,
+)
 from textual.binding import Binding
+from textual.errors import NoWidget
 from textual.events import Message, MouseEvent
 from textual.geometry import Offset, Region, Size, Spacing, clamp
 from textual.reactive import Reactive, reactive
@@ -2166,6 +2173,126 @@ TextArea {
         offset_y = region_y + cursor_y - scroll_y
 
         return Offset(offset_x, offset_y)
+
+    def _get_local_echo_hint(self) -> LocalEchoHint | None:
+        if (
+            not self.has_focus
+            or self.disabled
+            or self.loading
+            or not self.display
+            or self.read_only
+            or not self.selection.is_empty
+            or bool(self.suggestion)
+        ):
+            return None
+        cursor_row, cursor_column = self.cursor_location
+        cursor_x, cursor_y = self.wrapped_document.location_to_offset(
+            self.cursor_location
+        )
+        scroll_x, scroll_y = self.scroll_offset
+        region_x, region_y, _region_width, region_height = self.content_region
+        gutter_width = self.gutter_width
+        text_region_w = self.scrollable_content_region.width - gutter_width
+        col_in_view = cursor_x - scroll_x
+        row_in_view = cursor_y - scroll_y
+        if (
+            text_region_w < 1
+            or col_in_view < 0
+            or col_in_view >= text_region_w
+            or row_in_view < 0
+            or row_in_view >= region_height
+        ):
+            return None
+        caret = Offset(region_x + gutter_width + col_in_view, region_y + row_in_view)
+        outer = self.screen.outer_size
+        if (
+            caret.x < 0
+            or caret.y < 0
+            or caret.x >= outer.width
+            or caret.y >= outer.height
+        ):
+            return None
+        try:
+            hit, _ = self.screen.get_widget_at(caret.x, caret.y)
+        except NoWidget:
+            return None
+        if hit is not self:
+            return None
+
+        line_text = self.document[cursor_row]
+        wrap_offsets = self.wrapped_document.get_offsets(cursor_row)
+        has_prev_section = False
+        before_section = ""
+        has_next_section = False
+        if self.soft_wrap:
+            wrap_width = self.wrap_width
+            if wrap_width < 1:
+                return None
+            sections = self.wrapped_document.get_sections(cursor_row)
+            section_index = bisect_right(wrap_offsets, cursor_column)
+            section_start = sum(len(s) for s in sections[:section_index])
+            section = sections[section_index]
+            section_col = cursor_column - section_start
+            before_str = section[:section_col]
+            after_str = section[section_col:]
+            has_prev_section = section_index > 0
+            before_section = "".join(sections[:section_index])
+            has_next_section = section_index < len(sections) - 1
+            limit_width = min(text_region_w, wrap_width)
+        else:
+            before_str = line_text[:cursor_column]
+            after_str = line_text[cursor_column:]
+            limit_width = text_region_w
+
+        room = limit_width - col_in_view
+        if room < 1:
+            return None
+        before, after, clipped_left, clipped_right = measure_hint_spans(
+            before_str, after_str, col_in_view, text_region_w
+        )
+        if has_next_section:
+            ops = "m"
+        else:
+            ops = "ibdme"
+            if has_prev_section or clipped_right:
+                ops = ops.replace("b", "").replace("d", "")
+            if (
+                clipped_left
+                or clipped_right
+                or (not wrap_offsets and bool(line_text[:1].isspace()))
+            ):
+                ops = ops.replace("e", "")
+
+        theme = self._theme
+        base_style = (
+            theme.base_style
+            if theme and theme.base_style is not None
+            else self.rich_style
+        )
+        if self.highlight_cursor_line and theme and theme.cursor_line_style:
+            style = base_style + theme.cursor_line_style
+        else:
+            style = base_style
+        exclude = priority_exclude_chars(self.screen._binding_chain)
+        if has_prev_section:
+            # Wrapping may take the row's first word to the row above if it gets
+            # shorter, or join it with the word there.
+            if section_col == 0 and not before_section[-1:].isspace():
+                return None
+            if section_col == 0 or (
+                " " not in before_str and not after_str[:1].isspace() and after_str
+            ):
+                exclude += " "
+        return LocalEchoHint(
+            caret=caret,
+            before=before,
+            after=after,
+            room=room,
+            ops=ops,
+            exclude=exclude,
+            cursor="r",
+            style=style,
+        )
 
     @property
     def cursor_at_first_line(self) -> bool:

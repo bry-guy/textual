@@ -45,6 +45,7 @@ from typing_extensions import Self
 from textual.css.styles import StylesBase
 
 if TYPE_CHECKING:
+    from textual._local_echo import LocalEchoHint
     from textual.app import RenderResult
 
 from textual import constants, errors, events, messages
@@ -4320,6 +4321,15 @@ class Widget(DOMNode):
         """Refreshes the scroll position."""
         self._scroll_required = True
         self.check_idle()
+
+    def _get_local_echo_hint(self) -> LocalEchoHint | None:
+        """Describe the text field around the cursor, for terminals that draw typed
+        text before the app does.
+
+        Returns:
+            A hint, or `None` if the widget doesn't show typed text as it is.
+        """
+        return None
 
     def refresh(
         self,

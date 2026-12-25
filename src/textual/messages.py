@@ -103,6 +103,13 @@ class TerminalSupportsSynchronizedOutput(Message):
     """
 
 
+class TerminalSupportsLocalEchoHints(Message):
+    """
+    Used to make the App aware that the terminal supports local echo hints.
+    @link https://github.com/bry-guy/ghossh/blob/main/spec/local-echo-hints.md
+    """
+
+
 @rich.repr.auto
 class InBandWindowResize(Message):
     """Reports if the in-band window resize protocol is supported.

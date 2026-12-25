@@ -82,6 +82,7 @@ from textual._context import message_hook as message_hook_context_var
 from textual._dispatch_key import dispatch_key
 from textual._event_broker import NoHandler, extract_handler_actions
 from textual._files import generate_datetime_filename
+from textual._local_echo import LocalEchoHint, format_local_echo_update
 from textual._path import (
     CSSPathType,
     _css_path_type_as_list,
@@ -640,6 +641,7 @@ class App(Generic[ReturnType], DOMNode):
         self._current_mode: str = self.DEFAULT_MODE
         """The current mode the app is in."""
         self._sync_available = False
+        self._local_echo_available = False
 
         self.mouse_over: Widget | None = None
         """The widget directly under the mouse."""
@@ -3845,6 +3847,11 @@ class App(Generic[ReturnType], DOMNode):
                             cursor_position = self.screen.outer_size.clamp_offset(
                                 self.cursor_position
                             )
+                            hint = None
+                            if self._local_echo_available:
+                                hint = self._get_local_echo_hint()
+                                if hint is not None:
+                                    cursor_position = hint.caret
                             if self._driver.is_inline:
                                 terminal_sequence = Control.move(
                                     *(-self._previous_cursor_position)
@@ -3859,6 +3866,10 @@ class App(Generic[ReturnType], DOMNode):
                                     *cursor_position
                                 ).segment.text
                             self._previous_cursor_position = cursor_position
+                            if self._local_echo_available:
+                                terminal_sequence += format_local_echo_update(
+                                    hint, console._color_system
+                                )
                         else:
                             segments = console.render(renderable)
                             terminal_sequence = console._render_buffer(segments)
@@ -4584,6 +4595,17 @@ class App(Generic[ReturnType], DOMNode):
         log.system("SynchronizedOutput mode is supported")
         if self._driver is not None and not self._driver.is_inline:
             self._sync_available = True
+
+    def _on_terminal_supports_local_echo_hints(self) -> None:
+        self._local_echo_available = True
+        self.refresh()
+
+    def _get_local_echo_hint(self) -> LocalEchoHint | None:
+        """Get the hint for the focused widget, if it is a text field."""
+        focused = self.screen.focused
+        if focused is None or not self.app_focus:
+            return None
+        return focused._get_local_echo_hint()
 
     def _begin_update(self) -> None:
         if self._sync_available and self._driver is not None:
